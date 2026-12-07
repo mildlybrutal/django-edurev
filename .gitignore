@@ -49,3 +49,8 @@ htmlcov/
 
 # Project brief (not for redistribution)
 Project_Description.pdf
+
+# Local-only: printed project report and its template
+docs/report/
+docs/Project Report Format.docx
+.impeccable/config.json

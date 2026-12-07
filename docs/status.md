@@ -1,10 +1,10 @@
 # Project status
 
-_Last updated: 2026-11-06_
+_Last updated: 2026-11-30_
 
 ## Summary
 
-All 12 phases of the [implementation plan](implementation-plan.md) are implemented, and every P06 acceptance criterion has a passing automated test or a measurement behind it. The remaining work is operational: deployment and a few CES items (see [Not done](#not-done)).
+All 12 phases of the [implementation plan](implementation-plan.md) are implemented, and every P06 acceptance criterion has a passing automated test or a measurement behind it. The demo is deployed at <https://django-edurev.vercel.app/> (synthetic data). The remaining work is operational: a staging environment and a few CES items (see [Not done](#not-done)).
 
 ## Verified results (2026-10-21, local Docker stack)
 
@@ -69,7 +69,7 @@ Design choices are documented in [scoring-policy.md](scoring-policy.md), [data-r
 | Item | Notes |
 |---|---|
 | CI on GitHub | Runs on every push and pull request. The first run (2026-10-31) failed on a gitleaks false positive (test fixture passwords) and stale generated API types; both fixed 2026-11-06 |
-| Deployment | No staging or production deployment. [Deployment runbook](runbooks/deployment.md) and a Render Blueprint (`render.yaml`, [render.md](runbooks/render.md)) written but not exercised. [Backup/restore](runbooks/backup-restore.md) verified locally only |
+| Deployment | Demo deployed at <https://django-edurev.vercel.app/>: the Next.js frontend on Vercel, forwarding `/api/v1/*` to the Django backend (`BACKEND_URL`), which runs `backend/start.sh` (migrations, Celery with embedded Beat, Gunicorn). No separate staging environment. The [deployment runbook](runbooks/deployment.md) and Render Blueprint (`render.yaml`, [render.md](runbooks/render.md)) remain the reference for a full production setup. [Backup/restore](runbooks/backup-restore.md) verified locally only |
 | Recorded handover walkthrough | Not recorded (CES §1.6) |
 | File uploads | Resumes and certification files are stored in PostgreSQL (or S3) (size, extension and magic bytes are checked). **No malware scanning.** JD files (PDF/DOCX/TXT) are read for their text and not stored; there is no OCR for scanned PDFs. Other evidence is still links |
 | Live external-platform APIs | GitHub, LeetCode and Codeforces are fetched (LeetCode via an unofficial endpoint that may break). CodeChef has no official API and stays manual evidence. LinkedIn is stored as a link only (no API) |

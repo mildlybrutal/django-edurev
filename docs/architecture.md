@@ -101,4 +101,4 @@ Celery Beat runs the daily checkpoint reminders. Progress and timing are recorde
 
 - **Images and processes:** the backend image runs Gunicorn as a non-root user. Worker and beat use the same image. The frontend runs with `next build && next start` behind a reverse proxy that routes `/api/` to Django.
 - **Production settings:** HTTPS redirect, HSTS, secure cookies, JSON-only rendering, and an admin-only schema.
-- **Not yet deployed:** see [status.md](status.md).
+- **Live demo:** <https://django-edurev.vercel.app/>. The frontend is on Vercel and rewrites `/api/v1/*` to the backend set in `BACKEND_URL`; the backend uses the single-container `backend/start.sh` (Gunicorn plus Celery with embedded Beat, so exactly one instance). See [status.md](status.md).

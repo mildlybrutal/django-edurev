@@ -2,9 +2,9 @@
 
 An evidence-based placement readiness platform (EduRev project P06, Track P, Path P3). It turns student evidence into verified skill profiles, evaluates **eligibility and readiness as separate computations** for each placement drive, ranks skill gaps, generates dated preparation plans, gives the placement cell batch analytics, and gives recruiters scoped, logged access to registered candidates.
 
-> **Status (2026-10-21): all 12 planned phases are implemented and tested locally; every P06 acceptance criterion is met.**
-> Last verified (2026-10-31): 245 backend tests, 28 frontend tests, Playwright end-to-end tests (full journey and sign-up/onboarding) and axe accessibility checks in both themes all pass. Backend coverage was 87% at last measurement. Batch readiness for 5,000 students runs in about 14–25 s on the worker (target < 15 min).
-> **Not yet done:** CI on GitHub, deployment, upload malware scanning, CodeChef/Codeforces sync, SSO and some CES operational items. See [`docs/status.md`](docs/status.md).
+> **Status: all 12 planned phases are implemented and tested; every P06 acceptance criterion is met. Live demo: <https://django-edurev.vercel.app/>** (synthetic data).
+> Last verified (2026-11-06): 295 backend tests, 31 frontend tests, Playwright end-to-end tests (full journey and sign-up/onboarding) and axe accessibility checks in both themes all pass. Backend coverage was 87% at last measurement. Batch readiness for 5,000 students runs in about 14–25 s on the worker (target < 15 min).
+> **Not yet done:** a separate staging environment, upload malware scanning, CodeChef sync (no official API), SSO/SMS/ERP integrations and some CES operational items. See [`docs/status.md`](docs/status.md).
 
 ## The problem
 
