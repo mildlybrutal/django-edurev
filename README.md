@@ -103,7 +103,7 @@ This creates the *Demo Institute (synthetic data)*. Students, evidence, scores, 
 - matching results and a preparation plan
 - a recruiter grant
 
-It is idempotent: if the cohort already exists it changes nothing, so run `docker compose down -v` first to pick up changes to the demo data. **Never run it against a database with real student data.**
+It is idempotent: if the cohort already exists it changes nothing, so run `docker compose down -v` first to pick up changes to the demo data. Dates are set relative to the day you seed, so an old demo becomes overdue; `seed_demo --refresh-dates` moves its drives, preparation plans and recruiter grant to today and keeps accounts, evidence and progress. **Never run it against a database with real student data.**
 
 | Role | Sign in at | Email |
 |---|---|---|
@@ -183,6 +183,7 @@ docker compose exec backend python manage.py run_batch_readiness --institution l
 | Command | Purpose |
 |---|---|
 | `seed_demo [--password X] [--students N]` | Synthetic demo (see above). `--students` sets the size of a new demo (default 40) |
+| `seed_demo --refresh-dates` | Move an existing demo's drives, active plans and recruiter grant to today, keeping all other data |
 | `seed_demo --add-students N` | Grow an existing demo by N synthetic students (up to 2,000 in total), then re-run matching and batch readiness. Added students have no login |
 | `seed_taxonomy <institution_code>` | Starter taxonomy (software development, data, testing roles); never overwrites edits |
 | `seed_synthetic_cohort --institution CODE --students N` | Bulk synthetic students for load testing |
