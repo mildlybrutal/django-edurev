@@ -2,7 +2,7 @@ import secrets
 
 from django.core.management.base import BaseCommand, CommandError
 
-from apps.demo.seeding import grow_demo_cohort, seed_demo
+from apps.demo.seeding import grow_demo_cohort, refresh_demo_dates, seed_demo
 
 
 class Command(BaseCommand):
@@ -15,14 +15,27 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--password", help="Password for every demo account (default: random, printed once).")
         parser.add_argument("--students", type=int, default=40, help="Size of the synthetic cohort (default 40).")
-        parser.add_argument(
+        mode = parser.add_mutually_exclusive_group()
+        mode.add_argument(
+            "--refresh-dates",
+            action="store_true",
+            help="Move an existing demo's drives, plans and recruiter grant to today, keeping everything else.",
+        )
+        mode.add_argument(
             "--add-students",
             type=int,
             metavar="N",
             help="Add N synthetic students to an existing demo, then re-run matching and batch readiness.",
         )
 
-    def handle(self, *args, password=None, students=40, add_students=None, **options):
+    def handle(self, *args, password=None, students=40, add_students=None, refresh_dates=False, **options):
+        if refresh_dates:
+            try:
+                result = refresh_demo_dates()
+            except ValueError as exc:
+                raise CommandError(str(exc)) from exc
+            self.stdout.write(self.style.SUCCESS(f"Demo dates refreshed: {result}"))
+            return
         if add_students is not None:
             if add_students < 1:
                 raise CommandError("--add-students must be at least 1.")

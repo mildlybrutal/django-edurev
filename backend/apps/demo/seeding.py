@@ -10,6 +10,8 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import Group
 from django.db import transaction
+from django.db.models import F, Q
+from django.db.models.functions import Least
 from django.utils import timezone
 
 from apps.accounts.roles import Role
@@ -21,10 +23,11 @@ from apps.drives.models import Company, Drive, DriveStatus, RegistrationStatus, 
 from apps.evidence import services as evidence_services
 from apps.evidence.models import EvidenceItem, EvidenceSkillTag, SourceType, VerificationStatus
 from apps.matching.services import run_drive_matching
-from apps.planning.models import LearningResource
+from apps.planning.models import ItemStatus, LearningResource, PlanItem, PlanStatus, PreparationPlan
 from apps.planning.services import generate_plan
 from apps.profiles.services import build_claims
 from apps.recruiter import services as recruiter_services
+from apps.recruiter.models import GrantStatus, RecruiterAccessGrant
 from apps.reporting.services import run_batch_readiness
 from apps.students.models import Department, StudentProfile
 from apps.taxonomy.models import TargetRole
@@ -167,6 +170,26 @@ def _populate_student(student, rng, institution, rubrics, mentor, *, profile, st
         )
 
 
+# Demo dates in days relative to "now": (registration opens, registration closes, drive date).
+# Used when seeding and by refresh_demo_dates, so a refreshed demo matches a fresh one.
+DRIVE_SCHEDULE = {
+    "Backend Engineer": (-2, 10, 30),
+    "Data Analyst": (-1, 14, 40),
+    "QA Engineer": (-20, 1, 7),
+}
+DRIVE_COMPANIES = {"Backend Engineer": "Capgemini", "Data Analyst": "Accenture", "QA Engineer": "Infosys"}
+GRANT_DAYS = 14
+
+
+def _drive_dates(role_title, now):
+    opens, closes, drive_day = DRIVE_SCHEDULE[role_title]
+    return {
+        "registration_opens_at": now + timedelta(days=opens),
+        "registration_closes_at": now + timedelta(days=closes),
+        "drive_date": timezone.localdate(now) + timedelta(days=drive_day),
+    }
+
+
 @transaction.atomic
 def seed_demo(*, password, students=40, seed=42):
     rng = random.Random(seed)
@@ -224,9 +247,7 @@ def seed_demo(*, password, students=40, seed=42):
         created_by=officer,
         location="Bengaluru",
         compensation="Synthetic: 12 LPA",
-        registration_opens_at=now - timedelta(days=2),
-        registration_closes_at=now + timedelta(days=10),
-        drive_date=timezone.localdate() + timedelta(days=30),
+        **_drive_dates("Backend Engineer", now),
     )
     # Process the JD inline (submit_jd would also queue the same work on the worker).
     backend.job_description = BACKEND_JD
@@ -251,9 +272,7 @@ def seed_demo(*, password, students=40, seed=42):
         role_title="Data Analyst",
         created_by=officer,
         target_role=TargetRole.objects.get(institution=institution, slug="data-analyst"),
-        registration_opens_at=now - timedelta(days=1),
-        registration_closes_at=now + timedelta(days=14),
-        drive_date=timezone.localdate() + timedelta(days=40),
+        **_drive_dates("Data Analyst", now),
     )
     drive_services.set_eligibility_rule(data_drive, RuleType.MIN_CGPA, 6.5)
     data_drive.status = DriveStatus.PUBLISHED
@@ -266,9 +285,7 @@ def seed_demo(*, password, students=40, seed=42):
         role_title="QA Engineer",
         created_by=officer,
         target_role=TargetRole.objects.get(institution=institution, slug="qa-test-engineer"),
-        registration_opens_at=now - timedelta(days=20),
-        registration_closes_at=now + timedelta(days=1),
-        drive_date=timezone.localdate() + timedelta(days=7),
+        **_drive_dates("QA Engineer", now),
     )
     drive_services.set_eligibility_rule(qa, RuleType.MAX_ACTIVE_BACKLOGS, 1)
     qa.status = DriveStatus.PUBLISHED
@@ -317,7 +334,7 @@ def seed_demo(*, password, students=40, seed=42):
             "evidence",
             "registration_status",
         ],
-        expires_at=now + timedelta(days=14),
+        expires_at=now + timedelta(days=GRANT_DAYS),
     )
     summary = run_batch_readiness(institution.id, nudge_below=None)
     return {
@@ -410,6 +427,60 @@ def grow_demo_cohort(*, count, seed=None):
         "drives_rematched": len(drives),
         "average_readiness": summary["average_readiness"],
     }
+
+
+@transaction.atomic
+def refresh_demo_dates():
+    """Move an existing demo's schedule to today: the seeded drives, their active preparation plans
+    plus any other overdue active plan (keeping progress), and the demo recruiter's unrevoked grants
+    on the seeded drives. Drives added by hand (and their grants), completed or cancelled drives,
+    revoked grants and past assessments are left alone."""
+    institution = Institution.objects.filter(code=DEMO["code"]).first()
+    if institution is None or not StudentProfile.objects.filter(institution=institution).exists():
+        raise ValueError("No demo cohort yet. Run seed_demo first.")
+    User = get_user_model()
+    officer = User.objects.get(email="placement.officer@demo.example.test")
+    head = User.objects.get(email="placement.head@demo.example.test")
+    now, today = timezone.now(), timezone.localdate()
+
+    drives = []
+    for role_title, company_name in DRIVE_COMPANIES.items():
+        for drive in Drive.objects.filter(
+            institution=institution, role_title=role_title, company__name=company_name
+        ).exclude(status__in=[DriveStatus.COMPLETED, DriveStatus.CANCELLED]):
+            drive_services.update_drive(drive, actor=officer, **_drive_dates(role_title, now))
+            drives.append(drive)
+
+    closed = Drive.objects.filter(
+        institution=institution, status__in=[DriveStatus.COMPLETED, DriveStatus.CANCELLED]
+    ).values("pk")
+    plans = PreparationPlan.objects.filter(
+        Q(drive__in=drives) | Q(end_date__lt=today),
+        institution=institution,
+        status=PlanStatus.ACTIVE,
+        start_date__lt=today,
+    ).exclude(drive__in=closed)
+    moved = 0
+    for plan in plans:
+        shift = today - plan.start_date
+        items = PlanItem.objects.filter(plan=plan)
+        items.update(start_date=F("start_date") + shift, due_date=F("due_date") + shift)
+        items.filter(completed_at__isnull=False).update(completed_at=Least(F("completed_at") + shift, now))
+        # The checkpoints are due again, so their reminders should be sent again.
+        items.exclude(status=ItemStatus.DONE).update(reminder_sent_at=None)
+        plan.start_date += shift
+        plan.end_date += shift
+        plan.save(update_fields=["start_date", "end_date", "updated_at"])
+        moved += 1
+
+    grants = RecruiterAccessGrant.objects.filter(
+        drive__in=drives, recruiter__email="recruiter@demo.example.test", status=GrantStatus.ACTIVE
+    )
+    extended = 0
+    for grant in grants:
+        recruiter_services.update_grant(grant, actor=head, expires_at=now + timedelta(days=GRANT_DAYS))
+        extended += 1
+    return {"drives": len(drives), "plans": moved, "grants": extended}
 
 
 def synthetic_cohort(institution, count, *, seed=7, chunk=1000):

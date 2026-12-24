@@ -63,3 +63,93 @@ def test_grow_demo_cohort_needs_an_existing_demo_and_respects_the_cap(settings):
     seed_demo(password="Demo-Pass-2026", students=3)
     with pytest.raises(ValueError, match="capped"):
         seeding.grow_demo_cohort(count=seeding.MAX_DEMO_STUDENTS)
+
+
+def test_refresh_demo_dates_rolls_an_old_demo_forward_and_keeps_progress():
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.demo.seeding import refresh_demo_dates
+    from apps.drives.services import registration_open
+    from apps.planning.models import ItemStatus, PlanItem
+    from apps.planning.services import progress, update_item_status
+
+    with pytest.raises(ValueError, match="Run seed_demo first"):
+        refresh_demo_dates()
+    seed_demo(password="Demo-Pass-2026", students=4)
+
+    # Age the demo by 45 days.
+    age, today = timedelta(days=45), timezone.localdate()
+    plan = PreparationPlan.objects.get(student__user__email="student@demo.example.test")
+    done = plan.items.first()
+    update_item_status(done, plan.student, ItemStatus.DONE)
+    fresh = list(plan.items.values_list("pk", "start_date", "due_date"))
+    plan_end = plan.end_date
+    for item in PlanItem.objects.filter(plan=plan):
+        item.start_date -= age
+        item.due_date -= age
+        item.reminder_sent_at = timezone.now() - age
+        item.save()
+    plan.start_date -= age
+    plan.end_date -= age
+    plan.save()
+    for drive in Drive.objects.filter(drive_date__isnull=False):
+        drive.registration_opens_at -= age
+        drive.registration_closes_at -= age
+        drive.drive_date -= age
+        drive.save()
+    grant = RecruiterAccessGrant.objects.get()
+    grant.starts_at -= age
+    grant.expires_at -= age
+    grant.save()
+    revoked = RecruiterAccessGrant.objects.create(
+        institution=grant.institution,
+        recruiter=grant.recruiter,
+        drive=grant.drive,
+        allowed_fields=["name"],
+        starts_at=grant.starts_at,
+        expires_at=grant.expires_at,
+        granted_by=grant.granted_by,
+        status="revoked",
+    )
+    manual = Drive.objects.create(
+        institution=grant.institution, company=grant.drive.company, role_title="Added by hand", drive_date=today - age
+    )
+    cancelled = Drive.objects.create(
+        institution=grant.institution, company=grant.drive.company, role_title="Called off", status="cancelled"
+    )
+    overdue, closed_plan, undriven = (
+        PreparationPlan.objects.create(
+            institution=grant.institution,
+            student=plan.student,
+            drive=drive,
+            title="Old plan",
+            start_date=today - age,
+            end_date=today - age + timedelta(days=5),
+        )
+        for drive in (manual, cancelled, None)
+    )
+    assert progress(plan)["overdue"] > 0 and not grant.is_valid()
+
+    assert refresh_demo_dates() == {"drives": 3, "plans": 3, "grants": 1}
+    for old, start in ((overdue, today), (undriven, today), (closed_plan, today - age)):
+        old.refresh_from_db()
+        assert old.start_date == start
+
+    backend = Drive.objects.get(role_title="Backend Engineer")
+    assert registration_open(backend) and backend.drive_date == today + timedelta(days=30)
+    plan.refresh_from_db()
+    assert (plan.start_date, plan.end_date) == (today, plan_end)
+    assert list(plan.items.values_list("pk", "start_date", "due_date")) == fresh
+    assert (progress(plan)["overdue"], progress(plan)["done"]) == (0, 1)
+    assert not plan.items.exclude(status=ItemStatus.DONE).filter(reminder_sent_at__isnull=False).exists()
+    grant.refresh_from_db()
+    revoked.refresh_from_db()
+    manual.refresh_from_db()
+    assert grant.is_valid()
+    assert revoked.status == "revoked" and revoked.expires_at < timezone.now()
+    assert manual.drive_date == today - age
+
+    assert refresh_demo_dates()["plans"] == 0  # repeatable; the plan is already current
+    assert list(plan.items.values_list("pk", "start_date", "due_date")) == fresh
